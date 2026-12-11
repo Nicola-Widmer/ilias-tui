@@ -8,7 +8,8 @@ src/
 ├── main.rs              CLI commands, config, startup login (connect)
 ├── icons.rs             Nerd Font glyph + colour per object/file type
 ├── theme.rs             Dark and light palettes, custom colours and UI glyphs; the one place to restyle
-├── auth.rs              Interactive login in Chrome → CookieStore
+├── auth.rs              Interactive login in Chrome, or in the system browser → CookieStore
+├── firefox.rs           Reads the ILIAS/Keycloak cookies from the user's Firefox profile
 ├── session.rs           Cookie jar ⇄ private JSON file
 ├── clipboard.rs         `y`: copy a permalink (pbcopy on macOS, clip on Windows, else the terminal's OSC 52)
 ├── sync/                Sync whole courses: model → diff → ops → executor
@@ -123,6 +124,34 @@ sequenceDiagram
 4. We fetch the cookies for every URL we saw via CDP `Network.getCookies`. Passing the full
    URLs matters: ILIAS cookies are scoped to `/ilias/` and Keycloak's to `/realms/hslu/`.
 5. The cookies are copied into a `cookie_store::CookieStore`.
+
+### Login in Firefox (`auth::firefox_login`)
+
+With the setting **Login browser** (`ILIAS_LOGIN_BROWSER`) on `system` or `firefox`, so that
+the user's password manager works. `system` is used only if the default browser is
+Firefox (`firefox::default_browser`: `xdg-settings` on Linux, Launch Services on macOS, the
+`https` UserChoice on Windows); otherwise it is the Chrome window.
+
+1. `firefox::profile` takes the profile set in the settings (or `ILIAS_FIREFOX_PROFILE`),
+   else the one whose cookies changed last.
+2. Every 2 s, `firefox::cookies` reads the cookies of the login server (never ILIAS'):
+   those with an expiry from a private copy of `cookies.sqlite` (with its `-wal`), session
+   cookies (`PHPSESSID`, `KEYCLOAK_IDENTITY`) from `sessionstore-backups/recovery.jsonlz4`
+   (`mozLz40\0`, a size, an LZ4 block of JSON). Firefox rewrites that file about every
+   15 s while it is in use. Only the default container is read.
+3. Keycloak's cookies of a login under way (`AUTH_SESSION_ID`, `KC_…`) are dropped, so the
+   check below can't spoil a login the user is in the middle of.
+4. Whenever the cookies changed, they go into the jar and the normal `check_session` runs:
+   a live `KEYCLOAK_IDENTITY` gets an ILIAS session of our own silently. Firefox'
+   `PHPSESSID` is never used: ILIAS keeps the OIDC `state` of a login under way in the
+   PHP session, so starting a login with it would break the one in Firefox. The first
+   check happens before anything opens, so a Firefox that is logged in already needs no
+   browser at all; otherwise `openidconnect.php` opens in the default browser
+   (`open::external`, for `system`) or in Firefox (`firefox::open`, with `--profile` if
+   one is set).
+
+Why not hand the login code over instead: ILIAS' OIDC library redeems the code before it
+checks the `state`, so the browser's own (failing) visit of the callback would use it up.
 
 ### Persisting (`session.rs`)
 

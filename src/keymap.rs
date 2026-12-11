@@ -175,7 +175,7 @@ pub const SECTIONS: &[(&str, &[Binding])] = &[
             bind(
                 Login,
                 &[Char('L')],
-                "Log in again / go online (opens Chrome if needed)",
+                "Log in again / go online (opens the browser if needed)",
             ),
             bind(Settings, &[Char('c')], "Settings (folder, sync, icons, …)"),
             bind(Help, &[Char('?')], "Toggle this help"),

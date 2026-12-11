@@ -159,7 +159,7 @@ impl App {
 
     /// Shows My courses at once (from the cache) and checks the session in the background,
     /// renewing it silently if possible. Then the page on screen is refreshed (`LoggedIn`),
-    /// or Chrome opens for the login (`Login`), or the app goes offline (`Offline`).
+    /// or the browser opens for the login (`Login`), or the app goes offline (`Offline`).
     fn start(&mut self) -> Result<()> {
         self.tx.send(Action::NewCounts(self.seen.counts()))?;
         if self.client.is_offline() {

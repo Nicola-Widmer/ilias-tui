@@ -533,7 +533,8 @@ impl App {
 
     /// Offline, first tries the saved session; else (or if it expired) the browser login.
     fn login(&self) {
-        self.spawn(|client, _| {
+        let browser = self.config.login_browser();
+        self.spawn(move |client, _| {
             if client.is_offline() {
                 client.set_offline(false);
                 match client.check_session() {
@@ -545,7 +546,7 @@ impl App {
                     }
                 }
             }
-            client.set_cookies(auth::browser_login(&client.base)?);
+            auth::login(client, browser)?;
             session::save(&client.base, &client.cookies())?;
             Ok(Action::LoggedIn)
         });

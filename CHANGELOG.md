@@ -7,6 +7,23 @@ features and changes in behaviour, the last one for fixes only. See
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-11
+
+### Added
+
+- **Log in with Firefox**: the setting **Login browser** (`ILIAS_LOGIN_BROWSER`) chooses
+  between the Chrome window (the standard), your system browser (if it is Firefox) and
+  Firefox. In your own browser your password manager extension (Proton Pass, Bitwarden, …)
+  can fill in the login; ilias-tui then takes the HSLU Keycloak login from your Firefox profile: the
+  one used last, or the one set as **Firefox profile** in the settings
+  (`ILIAS_FIREFOX_PROFILE`). If Firefox is logged in already, nothing
+  opens.
+
+### Changed
+
+- **Needs Rust 1.89** (was 1.88), for the SQLite library with the fix for
+  RUSTSEC-2026-0459 (CVE-2026-119375), which the login with Firefox uses.
+
 ## 0.5.0 - 2026-11-19
 
 ### Added
