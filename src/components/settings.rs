@@ -12,7 +12,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Wrap};
 
 use super::Component;
 use crate::action::Action;
-use crate::config::{self, Config};
+use crate::config::{self, Config, LoginWith};
 use crate::keymap::{self, Command};
 use crate::seen::Group;
 use crate::theme;
@@ -30,12 +30,14 @@ enum Field {
     Cache,
     Offline,
     DryRun,
+    LoginBrowser,
+    FirefoxProfile,
     Url,
     /// Whether this kind of news is marked and counted.
     ShowNew(Group),
 }
 
-const FIELDS: [Field; 15] = [
+const FIELDS: [Field; 17] = [
     Field::DownloadDir,
     Field::SyncMaxMb,
     Field::MissingOnly,
@@ -46,6 +48,8 @@ const FIELDS: [Field; 15] = [
     Field::Cache,
     Field::Offline,
     Field::DryRun,
+    Field::LoginBrowser,
+    Field::FirefoxProfile,
     Field::Url,
     Field::ShowNew(Group::Files),
     Field::ShowNew(Group::Folders),
@@ -66,6 +70,8 @@ impl Field {
             Field::Cache => "Page cache",
             Field::Offline => "Always start offline",
             Field::DryRun => "Dry run",
+            Field::LoginBrowser => "Login browser",
+            Field::FirefoxProfile => "Firefox profile",
             Field::Url => "ILIAS URL",
             Field::ShowNew(Group::Files) => "What's new: files",
             Field::ShowNew(Group::Folders) => "What's new: folders",
@@ -96,6 +102,16 @@ impl Field {
             Field::Cache => "Keeps opened pages for instant display and offline use.",
             Field::Offline => "Start with cached pages and saved files only (L goes online).",
             Field::DryRun => "Never send favourites changes; only say what would have happened.",
+            Field::LoginBrowser => {
+                "Enter switches. Chrome window (standard): a separate window with a fresh \
+                 profile. System browser: your default browser, if it is Firefox. Firefox: \
+                 always Firefox. In your own browser its password manager works; the HSLU \
+                 login (Keycloak) is then taken from your Firefox profile."
+            }
+            Field::FirefoxProfile => {
+                "The profile folder the login with Firefox reads (see about:profiles). \
+                 Unset: the profile used last."
+            }
             Field::Url => "The ILIAS root, the folder that contains login.php.",
             Field::ShowNew(Group::Files) => "Mark new and changed files (● new) and count them.",
             Field::ShowNew(Group::Folders) => {
@@ -123,6 +139,8 @@ impl Field {
             Field::Cache => "ILIAS_CACHE",
             Field::Offline => "ILIAS_OFFLINE",
             Field::DryRun => "ILIAS_DRY_RUN",
+            Field::LoginBrowser => "ILIAS_LOGIN_BROWSER",
+            Field::FirefoxProfile => "ILIAS_FIREFOX_PROFILE",
             Field::Url => "ILIAS_URL",
         }
     }
@@ -146,7 +164,12 @@ impl Field {
             Field::Offline => config.offline(),
             Field::DryRun => config.dry_run(),
             Field::ShowNew(group) => config.shows_new(group),
-            Field::DownloadDir | Field::SyncMaxMb | Field::Theme | Field::Url => return None,
+            Field::DownloadDir
+            | Field::SyncMaxMb
+            | Field::Theme
+            | Field::LoginBrowser
+            | Field::FirefoxProfile
+            | Field::Url => return None,
         })
     }
 
@@ -165,7 +188,12 @@ impl Field {
             Field::ShowNew(group) => {
                 config.hide_new.insert(group);
             }
-            Field::DownloadDir | Field::SyncMaxMb | Field::Theme | Field::Url => {}
+            Field::DownloadDir
+            | Field::SyncMaxMb
+            | Field::Theme
+            | Field::LoginBrowser
+            | Field::FirefoxProfile
+            | Field::Url => {}
         }
     }
 
@@ -182,6 +210,8 @@ impl Field {
             Field::Cache => config.cache.is_some(),
             Field::Offline => config.offline,
             Field::DryRun => config.dry_run,
+            Field::LoginBrowser => config.login_browser.is_some(),
+            Field::FirefoxProfile => config.firefox_profile.is_some(),
             Field::Url => config.url.is_some(),
             Field::ShowNew(group) => !config.shows_new(group),
         }
@@ -201,6 +231,8 @@ impl Field {
             Field::Cache => config.cache = default.cache,
             Field::Offline => config.offline = default.offline,
             Field::DryRun => config.dry_run = default.dry_run,
+            Field::LoginBrowser => config.login_browser = default.login_browser,
+            Field::FirefoxProfile => config.firefox_profile = default.firefox_profile,
             Field::Url => config.url = default.url,
             Field::ShowNew(group) => {
                 config.hide_new.remove(&group);
@@ -213,6 +245,13 @@ impl Field {
         match self {
             Field::DownloadDir => config.download_dir = Some(config::parse_dir(input)?),
             Field::SyncMaxMb => config.sync_max_mb = Some(config::parse_mb(input)?),
+            Field::FirefoxProfile => {
+                let dir = config::parse_dir(input)?;
+                if !crate::firefox::is_profile(&dir) {
+                    return Err("No cookies.sqlite there: use a folder from about:profiles".into());
+                }
+                config.firefox_profile = Some(dir);
+            }
             Field::Url => config.url = Some(config::parse_url(input)?),
             _ => {}
         }
@@ -260,6 +299,21 @@ impl Settings {
                 0 => self.config.theme().to_string(),
                 n => format!("{} + {n} custom colours", self.config.theme()),
             },
+            Field::LoginBrowser => match self.config.login_with() {
+                LoginWith::Standard => "Chrome window".into(),
+                LoginWith::System if crate::firefox::is_default_browser() => {
+                    "System browser (Firefox)".into()
+                }
+                LoginWith::System => format!(
+                    "System browser: not supported ({}), uses the Chrome window",
+                    crate::firefox::default_browser().unwrap_or("unknown")
+                ),
+                LoginWith::Firefox => "Firefox".into(),
+            },
+            Field::FirefoxProfile => match self.config.firefox_profile() {
+                Some(dir) => config::display(&dir),
+                None => "the last used".into(),
+            },
             Field::Url => self.config.url(),
             _ => String::new(),
         }
@@ -269,6 +323,9 @@ impl Settings {
     fn initial_input(&self, field: Field) -> String {
         match field {
             Field::SyncMaxMb => self.config.sync_max_mb().to_string(),
+            Field::FirefoxProfile => (self.config.firefox_profile())
+                .map(|dir| config::display(&dir))
+                .unwrap_or_default(),
             _ => self.value(field),
         }
     }
@@ -325,6 +382,12 @@ impl Component for Settings {
                 let at = theme::THEMES.iter().position(|t| *t == self.config.theme());
                 let next = at.map_or(0, |i| (i + 1) % theme::THEMES.len());
                 self.changed(|c| c.theme = Some(theme::THEMES[next].into()))
+            }
+            KeyCode::Enter | KeyCode::Char(' ' | 'e') if field == Field::LoginBrowser => {
+                let all = LoginWith::ALL;
+                let at = all.iter().position(|w| *w == self.config.login_with());
+                let next = all[at.map_or(0, |i| (i + 1) % all.len())];
+                self.changed(|c| c.login_browser = Some(next))
             }
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
                 self.selected = (self.selected + 1) % FIELDS.len();

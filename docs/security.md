@@ -10,6 +10,17 @@ macOS, Linux and Windows unless a point says otherwise. The short version is in 
 on the normal HSLU / Switch edu-ID pages, 2FA included. Chrome runs with a fresh,
 temporary profile that is deleted afterwards, so it doesn't see your normal browser data.
 
+**Or in your own Firefox**, with the **Login browser** setting on System browser or
+Firefox (`ILIAS_LOGIN_BROWSER`), so that your password manager can fill in the form. The
+login opens in Firefox;
+ilias-tui then reads your Firefox profile's cookie database and its session file, both on
+your disk, and keeps only the cookies sent to ILIAS' login server (HSLU's Keycloak), of the
+default container (no private windows, no other containers). With them it gets an ILIAS
+session of its own; Firefox' ILIAS cookies are not read. It copies the database into its own
+private folder to read it and deletes the copy right after. Keycloak's cookies of a login
+under way (`AUTH_SESSION_ID`, `KC_…`) are left out. The Keycloak login is then shared:
+logging out of it in Firefox also ends it for ilias-tui.
+
 **Only the cookies it needs are kept**: those of ILIAS and of its login server (HSLU's
 Keycloak). The Switch edu-ID cookies are dropped, because they could work for other edu-ID
 services. (A session saved by an older version may still contain them; run
@@ -130,7 +141,7 @@ would write are deliberately not built; see the
 ## AI-written code
 
 The code was written with an AI assistant and hasn't had a thorough human security review.
-The parts that matter most are `src/auth.rs` (login), `src/session.rs` (session storage),
+The parts that matter most are `src/auth.rs` and `src/firefox.rs` (login), `src/session.rs` (session storage),
 `src/open.rs` (opening files and links), `src/ilias/mod.rs` (requests, downloads, logout)
 and `src/ilias/write.rs` with `src/ilias/write/` (everything that changes ILIAS). Read them
 before you trust the tool with your account.

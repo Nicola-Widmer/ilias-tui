@@ -46,12 +46,46 @@ pub struct Config {
     /// Never send favourites changes; only say what would have happened.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
+    /// Where the interactive login happens; `None` means [`LoginWith::Standard`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_browser: Option<LoginWith>,
+    /// The Firefox profile folder to take the session from; `None` means the last used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firefox_profile: Option<PathBuf>,
     /// The ILIAS root URL; `None` means [`DEFAULT_URL`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// Kinds of news not to show (marks and counts); none by default.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub hide_new: BTreeSet<Group>,
+}
+
+/// The choices for the login browser (the settings page, `ILIAS_LOGIN_BROWSER`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoginWith {
+    /// A Chrome window of its own, with a fresh profile.
+    #[default]
+    #[serde(alias = "chrome")]
+    Standard,
+    /// The default browser, if it is Firefox; else the Chrome window.
+    System,
+    /// Firefox, even if it is not the default browser.
+    Firefox,
+}
+
+impl LoginWith {
+    pub const ALL: [LoginWith; 3] = [LoginWith::Standard, LoginWith::System, LoginWith::Firefox];
+
+    /// From `ILIAS_LOGIN_BROWSER`.
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "standard" | "chrome" => Some(LoginWith::Standard),
+            "system" => Some(LoginWith::System),
+            "firefox" => Some(LoginWith::Firefox),
+            _ => None,
+        }
+    }
 }
 
 pub const DEFAULT_URL: &str = "https://elearning.hslu.ch/ilias/";
@@ -170,6 +204,41 @@ impl Config {
         env_flag("ILIAS_DRY_RUN").unwrap_or(self.dry_run)
     }
 
+    /// `ILIAS_LOGIN_BROWSER`, else the saved choice, else the Chrome window.
+    pub fn login_with(&self) -> LoginWith {
+        std::env::var("ILIAS_LOGIN_BROWSER")
+            .ok()
+            .and_then(|v| LoginWith::parse(&v))
+            .or(self.login_browser)
+            .unwrap_or_default()
+    }
+
+    /// `ILIAS_FIREFOX_PROFILE`, else the saved folder; `None` means the last used profile.
+    pub fn firefox_profile(&self) -> Option<PathBuf> {
+        std::env::var_os("ILIAS_FIREFOX_PROFILE")
+            .map(PathBuf::from)
+            .or_else(|| self.firefox_profile.clone())
+    }
+
+    /// Where the interactive login happens. The system browser only if it is Firefox (the
+    /// one whose cookies can be read), else the Chrome window.
+    pub fn login_browser(&self) -> crate::auth::LoginBrowser {
+        use crate::auth::LoginBrowser;
+        let profile = self.firefox_profile();
+        match self.login_with() {
+            LoginWith::Standard => LoginBrowser::Chrome,
+            LoginWith::System if crate::firefox::is_default_browser() => LoginBrowser::Firefox {
+                profile,
+                system: true,
+            },
+            LoginWith::System => LoginBrowser::Chrome,
+            LoginWith::Firefox => LoginBrowser::Firefox {
+                profile,
+                system: false,
+            },
+        }
+    }
+
     /// `ILIAS_URL`, else the saved one, else the HSLU ILIAS; always ending in `/`.
     pub fn url(&self) -> String {
         std::env::var("ILIAS_URL")
@@ -249,6 +318,16 @@ mod tests {
         let json = serde_json::to_string(&config).unwrap();
         assert_eq!(json, r#"{"missing_only":true,"mouse":false}"#);
         assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
+    }
+
+    #[test]
+    fn reads_the_login_browser() {
+        assert_eq!(LoginWith::parse(" Firefox"), Some(LoginWith::Firefox));
+        assert_eq!(LoginWith::parse("chrome"), Some(LoginWith::Standard));
+        assert_eq!(LoginWith::parse("system"), Some(LoginWith::System));
+        assert_eq!(LoginWith::parse("edge"), None);
+        let config: Config = serde_json::from_str(r#"{"login_browser":"system"}"#).unwrap();
+        assert_eq!(config.login_browser, Some(LoginWith::System));
     }
 
     #[test]

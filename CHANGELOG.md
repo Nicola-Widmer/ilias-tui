@@ -7,6 +7,16 @@ features and changes in behaviour, the last one for fixes only. See
 
 ## Unreleased
 
+### Added
+
+- **Log in with Firefox**: the setting **Login browser** (`ILIAS_LOGIN_BROWSER`) chooses
+  between the Chrome window (the standard), your system browser (if it is Firefox) and
+  Firefox. In your own browser your password manager extension (Proton Pass, Bitwarden, …)
+  can fill in the login; ilias-tui then takes the HSLU Keycloak login from your Firefox profile: the
+  one used last, or the one set as **Firefox profile** in the settings
+  (`ILIAS_FIREFOX_PROFILE`). If Firefox is logged in already, nothing
+  opens.
+
 ## 0.5.0 - 2026-11-19
 
 ### Added

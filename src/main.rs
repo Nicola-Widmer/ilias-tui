@@ -6,6 +6,7 @@ mod clipboard;
 mod components;
 mod compose;
 mod config;
+mod firefox;
 mod icons;
 mod ilias;
 mod keymap;
@@ -50,7 +51,13 @@ ENVIRONMENT (each wins over the settings page, c):
     ILIAS_MOUSE=0        Turn off mouse support
     ILIAS_CACHE=0        Turn off the page cache
     ILIAS_SYNC_MAX_MB    Sync skips files bigger than this (default: 50)
-    ILIAS_OFFLINE=1      Same as --offline";
+    ILIAS_OFFLINE=1      Same as --offline
+    ILIAS_LOGIN_BROWSER  Where you log in: chrome (a Chrome window of its own,
+                         the default), system (your default browser, if it is
+                         Firefox) or firefox; in your own browser its password
+                         manager works
+    ILIAS_FIREFOX_PROFILE
+                         The Firefox profile folder (default: the last used)";
 
 fn main() -> Result<()> {
     color_eyre::install()?;
@@ -87,7 +94,7 @@ fn main() -> Result<()> {
             result
         }
         ["login"] => {
-            connect(&base, true)?;
+            connect(&base, &config, true)?;
             println!("Logged in to {base}");
             Ok(())
         }
@@ -110,7 +117,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         ["show", url] => {
-            let client = connect(&base, false)?;
+            let client = connect(&base, &config, false)?;
             let fetched = client.get_authed(&base.join(url)?)?;
             let page = ilias::parse_page(&fetched.html, &fetched.url);
             let tabs: Vec<String> = page
@@ -168,7 +175,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         ["dump", url] => {
-            let client = connect(&base, false)?;
+            let client = connect(&base, &config, false)?;
             print!("{}", client.get_authed(&base.join(url)?)?.html);
             Ok(())
         }
@@ -178,7 +185,7 @@ fn main() -> Result<()> {
                 Some(url) => Some(item_from_url(&base, url)?),
                 None => None,
             };
-            let client = connect(&base, false)?;
+            let client = connect(&base, &config, false)?;
             let items = match (&item, deep) {
                 (_, true) => client.descendants(item.as_ref(), |_| {})?,
                 (Some(item), false) => client.children(item)?,
@@ -190,7 +197,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         ["get", urls @ ..] if !urls.is_empty() => {
-            let client = connect(&base, false)?;
+            let client = connect(&base, &config, false)?;
             let dir = config.download_dir();
             let mut saved = sync::model::Base::load(&base, &dir);
             for url in urls {
@@ -202,7 +209,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         ["todo"] => {
-            let client = connect(&base, false)?;
+            let client = connect(&base, &config, false)?;
             for todo in client.my_courses()?.todo {
                 println!(
                     "{} · {}\t{}\t{}",
@@ -243,11 +250,26 @@ fn item_from_url(base: &Url, url: &str) -> Result<ilias::Item> {
 
 /// Restores the saved session, refreshing it silently via Keycloak, and falls back to
 /// the interactive browser login.
-fn connect(base: &Url, force_login: bool) -> Result<Client> {
+fn connect(base: &Url, config: &config::Config, force_login: bool) -> Result<Client> {
     let client = Client::new(base.clone(), session::load(base))?;
     if force_login || !client.check_session()? {
-        eprintln!("Opening Chrome for the ILIAS / Switch edu-ID login…");
-        client.set_cookies(auth::browser_login(base)?);
+        let browser = config.login_browser();
+        match &browser {
+            auth::LoginBrowser::Chrome => {
+                if config.login_with() == config::LoginWith::System {
+                    eprintln!(
+                        "Your default browser ({}) isn't Firefox, so the login uses Chrome.",
+                        firefox::default_browser().unwrap_or("unknown")
+                    );
+                }
+                eprintln!("Opening Chrome for the ILIAS / Switch edu-ID login…");
+            }
+            auth::LoginBrowser::Firefox { system, .. } => eprintln!(
+                "Opening the ILIAS / Switch edu-ID login in {}; waiting for the login in Firefox…",
+                if *system { "your browser" } else { "Firefox" }
+            ),
+        }
+        auth::login(&client, browser)?;
         if !client.check_session()? {
             bail!("login finished, but ILIAS does not recognise the session");
         }
