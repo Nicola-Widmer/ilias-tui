@@ -17,6 +17,11 @@ features and changes in behaviour, the last one for fixes only. See
   (`ILIAS_FIREFOX_PROFILE`). If Firefox is logged in already, nothing
   opens.
 
+### Changed
+
+- **Needs Rust 1.89** (was 1.88), for the SQLite library with the fix for
+  RUSTSEC-2026-0459 (CVE-2026-119375), which the login with Firefox uses.
+
 ## 0.5.0 - 2026-11-19
 
 ### Added

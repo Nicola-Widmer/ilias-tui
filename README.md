@@ -48,7 +48,7 @@ Everything that changes something on ILIAS names what it sends where and asks fi
 
 You need:
 
-- Rust 1.88 or newer, e.g. `brew install rust` or [rustup](https://rustup.rs) (on Windows,
+- Rust 1.89 or newer, e.g. `brew install rust` or [rustup](https://rustup.rs) (on Windows,
   rustup with the MSVC build tools).
 - Google Chrome or Chromium, only for the login window. Or Firefox: see
   [Logging in with Firefox](#logging-in-with-firefox).
