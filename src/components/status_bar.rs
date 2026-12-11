@@ -85,7 +85,7 @@ impl Component for StatusBar {
             Action::OpenFile(path) => Status::Done(format!("Opened {}", path.display())),
             Action::Copied(link) => Status::Done(format!("Copied {link}")),
             Action::OpenLink(url) => Status::Info(format!("Opened {url} in your browser")),
-            Action::Login => Status::Busy("Complete the login in the Chrome window…".into()),
+            Action::Login => Status::Busy("Complete the login in the browser…".into()),
             Action::LoggedIn => {
                 self.offline = false;
                 Status::Done("Logged in".into())

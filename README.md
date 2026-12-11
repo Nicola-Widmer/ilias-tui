@@ -50,7 +50,8 @@ You need:
 
 - Rust 1.88 or newer, e.g. `brew install rust` or [rustup](https://rustup.rs) (on Windows,
   rustup with the MSVC build tools).
-- Google Chrome or Chromium, only for the login window.
+- Google Chrome or Chromium, only for the login window. Or Firefox: see
+  [Logging in with Firefox](#logging-in-with-firefox).
 - A [Nerd Font](https://www.nerdfonts.com) in your terminal for the icons (or set
   `ILIAS_NERD_FONT=0`). On Windows 10 or newer, use Windows Terminal or another modern
   terminal.
@@ -69,6 +70,28 @@ On the first start, a Chrome window opens on the HSLU login. Log in with Switch 
 usual; when the window lands back on ILIAS, it closes and your courses load. Later starts
 show your cached courses at once and renew the session in the background; Chrome only
 opens again when the HSLU login itself has expired.
+
+### Logging in with Firefox
+
+The Chrome window has a fresh profile, so your password manager isn't in it. To log in
+with your usual browser and its extensions (Proton Pass, Bitwarden, …) instead, choose a
+**Login browser** in the settings (`c`), or set `ILIAS_LOGIN_BROWSER`:
+
+| Choice | Where the login opens |
+| ------ | --------------------- |
+| Chrome window (`chrome`, the standard) | A Chrome window of its own, with a fresh profile |
+| System browser (`system`) | Your default browser, if it is Firefox; otherwise the Chrome window, and the settings say so |
+| Firefox (`firefox`) | Firefox, even if it isn't your default browser |
+
+Only Firefox works as your own browser: Chrome encrypts its cookies. Once you are back on ILIAS, ilias-tui takes the HSLU
+Keycloak cookies from your Firefox profile and gets its own ILIAS session with them. It
+reads the profile used last, or the folder you set as **Firefox profile** in the settings
+(see `about:profiles` in Firefox). If Firefox is logged in at HSLU already, nothing opens.
+
+Firefox saves its session cookies to disk only about every 15 seconds, and only while you
+use it, so the login can take a few seconds to be noticed. Containers and private windows
+are not read. ilias-tui and Firefox then share the Keycloak login, but each has its own
+ILIAS session.
 
 | Command               | What it does                                             |
 | --------------------- | -------------------------------------------------------- |
@@ -142,7 +165,7 @@ Forum posts are written in `$VISUAL` / `$EDITOR` (give it by a name on your `PAT
 ### Configuration
 
 Press `c` for the settings: download folder, sync limit, two-way sync, icons, theme, which kinds of news
-show, mouse, page cache, offline start, dry run. They are saved in `config.json`. Each also
+show, mouse, page cache, offline start, dry run, login browser and Firefox profile. They are saved in `config.json`. Each also
 has an environment variable, which wins:
 
 | Environment variable  | Default                              |
@@ -156,6 +179,8 @@ has an environment variable, which wins:
 | `ILIAS_TWO_WAY`       | `0`; `1` turns on two-way sync       |
 | `ILIAS_OFFLINE`       | `0`; `1` always starts offline       |
 | `ILIAS_DRY_RUN`       | `0`; `1` never sends changes to ILIAS, it only says what it would have done |
+| `ILIAS_LOGIN_BROWSER` | `chrome`; `system` (your default browser, if Firefox) or `firefox` |
+| `ILIAS_FIREFOX_PROFILE` | The Firefox profile used last; another profile's folder (see `about:profiles`) |
 
 **Themes:** dark, light or hub (orange on black), in 24-bit colour. For your own colours,
 add `colors` to `config.json` (the settings show where it is); unset ones come from the
@@ -273,7 +298,8 @@ it once. (Nothing personal, ILIAS. We just want our slides a bit faster.)
 ## Security
 
 - **Your password never touches ilias-tui.** You log in yourself in a real Chrome window
-  with a fresh, temporary profile; only the ILIAS and Keycloak cookies are kept.
+  with a fresh, temporary profile, or in your own Firefox; only the ILIAS and Keycloak
+  cookies are kept (from Firefox, only Keycloak's).
 - **The session file is as good as your login.** It is in a folder only you can read, but
   not encrypted: don't commit, sync or share it. `ilias-tui logout` ends the session on
   ILIAS and deletes it.
@@ -293,6 +319,7 @@ Details, including where everything is stored and exactly what each key sends, a
 | ------- | --- |
 | `could not start Chrome/Chromium` | Install Google Chrome, or set `CHROME=/path/to/chrome`. |
 | `session expired: press L to log in again` | Your HSLU login itself expired (the ILIAS session alone is renewed on its own). Press `L`. |
+| `no login in Firefox` | Log in until you see an ILIAS page, then click into the Firefox window so it saves its session. Check that it is the profile named in the message. |
 | Login window doesn't close | Make sure you end up on an ILIAS page (not an error page). The login times out after 5 minutes. |
 | Can't select text with the mouse | Hold Option (iTerm2, Terminal.app) or Shift while dragging, or set `ILIAS_MOUSE=0`. |
 | Icons show up as `?` or boxes | Your terminal font has no Nerd Font glyphs. Install one, or set `ILIAS_NERD_FONT=0`. |

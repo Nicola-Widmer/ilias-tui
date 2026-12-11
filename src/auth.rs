@@ -7,8 +7,12 @@
 //! Keycloak cookies are what later allow [`crate::ilias::Client::silent_login`] to get a fresh
 //! ILIAS session without a browser. Cookies of other sites the login passed through (Switch
 //! edu-ID) are left out: they could be used for other edu-ID services and aren't needed.
+//!
+//! [`firefox_login`] does the same login in the user's own Firefox instead, for password-manager
+//! extensions, and takes the cookies from the user's Firefox profile.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,7 +22,35 @@ use headless_chrome::protocol::cdp::Network;
 use headless_chrome::{Browser, LaunchOptions};
 use url::Url;
 
+use crate::firefox;
+use crate::ilias::Client;
+use crate::open;
+
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Where the interactive login happens (the settings page, `c`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginBrowser {
+    /// A Chrome window of its own, with a fresh profile.
+    Chrome,
+    /// Firefox (the default browser if `system`), then the cookies of this Firefox profile
+    /// (`None`: the last used).
+    Firefox {
+        profile: Option<PathBuf>,
+        system: bool,
+    },
+}
+
+/// The interactive login. Puts the new session into `client`.
+pub fn login(client: &Client, browser: LoginBrowser) -> Result<()> {
+    match browser {
+        LoginBrowser::Firefox { profile, system } => firefox_login(client, profile, system),
+        LoginBrowser::Chrome => {
+            client.set_cookies(browser_login(&client.base)?);
+            Ok(())
+        }
+    }
+}
 
 pub fn browser_login(base: &Url) -> Result<CookieStore> {
     let login_server = login_server(base)?;
@@ -75,20 +107,125 @@ pub fn browser_login(base: &Url) -> Result<CookieStore> {
         if !keep.iter().flatten().any(|h| cookie_matches(&c.domain, h)) {
             continue;
         }
-        let host = c.domain.trim_start_matches('.').to_string();
-        let mut raw = RawCookie::build((c.name, c.value))
-            .path(c.path.clone())
-            .secure(c.secure)
-            .http_only(c.http_only);
-        // A leading dot means "valid for subdomains too"; otherwise keep it host-only.
-        if c.domain.starts_with('.') {
-            raw = raw.domain(host.clone());
-        }
-        let request_url = Url::parse(&format!("https://{host}{}", c.path))?;
-        // Rejected cookies (e.g. for unrelated domains) are simply skipped.
-        let _ = store.insert_raw(&raw.build(), &request_url);
+        insert(
+            &mut store,
+            c.name,
+            c.value,
+            &c.domain,
+            &c.path,
+            c.secure,
+            c.http_only,
+        )?;
     }
     Ok(store)
+}
+
+/// The login in Firefox, so its password manager (an extension such as Proton Pass) can
+/// fill in the form. Opens ILIAS' login in the default browser if `system`, else in Firefox
+/// (with the chosen profile), and waits until the
+/// user's Firefox profile holds a working login at ILIAS' login server (HSLU's Keycloak),
+/// then gets an ILIAS session of its own with those cookies, as the silent re-login does.
+/// If Firefox is logged in at Keycloak already, nothing opens.
+///
+/// Firefox' ILIAS cookies are never taken: ILIAS keeps the state of a login under way in
+/// its session, so using Firefox' `PHPSESSID` here would overwrite the state of the login
+/// in Firefox, and ILIAS would refuse it ("Login mittels OpenID Connect fehlgeschlagen").
+pub fn firefox_login(client: &Client, profile: Option<PathBuf>, system: bool) -> Result<()> {
+    let chosen = profile.is_some();
+    let base = &client.base;
+    let login_server = login_server(base)?;
+    let Some(login_host) = login_server
+        .host_str()
+        .filter(|&h| Some(h) != base.host_str())
+    else {
+        bail!("the login with Firefox needs an ILIAS that logs in through OpenID Connect");
+    };
+    let hosts = [login_host];
+    let profile = firefox::profile(profile)?;
+    let deadline = Instant::now() + LOGIN_TIMEOUT;
+    let mut tried = None;
+    let mut opened = false;
+    loop {
+        let mut cookies = firefox::cookies(&profile, &hosts)?;
+        cookies.retain(|c| !login_in_progress(&c.name));
+        // Ask ILIAS only when Firefox' cookies have changed since the last try.
+        if !cookies.is_empty() && tried.as_ref() != Some(&cookies) {
+            if logged_in_with(client, &cookies)? {
+                return Ok(());
+            }
+            tried = Some(cookies);
+        }
+        if !opened {
+            let url = base.join("openidconnect.php")?;
+            if system {
+                open::external(url.as_str().as_ref())
+                    .map_err(|e| eyre!("could not open the browser: {e}"))?;
+            } else {
+                firefox::open(&url, chosen.then_some(profile.as_path()))?;
+            }
+            opened = true;
+        }
+        if Instant::now() > deadline {
+            bail!(
+                "no login in Firefox ({}) after {} seconds. Firefox saves its session \
+                 only while you use it: after logging in, click into its window",
+                profile.display(),
+                LOGIN_TIMEOUT.as_secs()
+            );
+        }
+        thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Keycloak's cookies of a login under way (not of the finished one). Left out of what is
+/// taken from Firefox, so the silent re-login starts a login of its own at Keycloak and
+/// can't spoil the one the user may be in the middle of in Firefox.
+fn login_in_progress(name: &str) -> bool {
+    name.starts_with("AUTH_SESSION_ID") || name.starts_with("KC_")
+}
+
+/// Puts Firefox' login server cookies into `client` and runs the session check, which gets
+/// a new ILIAS session with them if Firefox' Keycloak login (`KEYCLOAK_IDENTITY`) is alive.
+fn logged_in_with(client: &Client, cookies: &[firefox::Cookie]) -> Result<bool> {
+    let mut store = CookieStore::default();
+    for c in cookies {
+        insert(
+            &mut store,
+            c.name.clone(),
+            c.value.clone(),
+            &c.host,
+            &c.path,
+            c.secure,
+            c.http_only,
+        )?;
+    }
+    client.set_cookies(store);
+    client.check_session()
+}
+
+/// Adds a browser's cookie for `domain` (leading dot = also subdomains) to `store`.
+fn insert(
+    store: &mut CookieStore,
+    name: String,
+    value: String,
+    domain: &str,
+    path: &str,
+    secure: bool,
+    http_only: bool,
+) -> Result<()> {
+    let host = domain.trim_start_matches('.').to_string();
+    let mut raw = RawCookie::build((name, value))
+        .path(path.to_string())
+        .secure(secure)
+        .http_only(http_only);
+    // A leading dot means "valid for subdomains too"; otherwise keep it host-only.
+    if domain.starts_with('.') {
+        raw = raw.domain(host.clone());
+    }
+    let request_url = Url::parse(&format!("https://{host}{path}"))?;
+    // Rejected cookies (e.g. for unrelated domains) are simply skipped.
+    let _ = store.insert_raw(&raw.build(), &request_url);
+    Ok(())
 }
 
 /// Whether Chrome is on ILIAS, on anything but its login pages.
@@ -122,7 +259,7 @@ fn login_server(base: &Url) -> Result<Url> {
 }
 
 /// Whether a cookie for `domain` (leading dot = also subdomains) is sent to `host`.
-fn cookie_matches(domain: &str, host: &str) -> bool {
+pub fn cookie_matches(domain: &str, host: &str) -> bool {
     let domain = domain.trim_start_matches('.');
     host == domain || host.ends_with(&format!(".{domain}"))
 }
@@ -144,6 +281,16 @@ mod tests {
             "http://localhost:8080/ilias.php?baseClass=ilstartupgui&cmd=showLoginPage"
         ));
         assert!(!past("https://keycloak.example/realms/hslu"));
+    }
+
+    #[test]
+    fn leaves_out_the_cookies_of_a_login_under_way() {
+        for name in ["AUTH_SESSION_ID", "AUTH_SESSION_ID_LEGACY", "KC_RESTART"] {
+            assert!(login_in_progress(name), "{name}");
+        }
+        for name in ["KEYCLOAK_IDENTITY", "KEYCLOAK_SESSION", "PHPSESSID"] {
+            assert!(!login_in_progress(name), "{name}");
+        }
     }
 
     #[test]
