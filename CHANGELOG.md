@@ -7,6 +7,8 @@ features and changes in behaviour, the last one for fixes only. See
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-11
+
 ### Added
 
 - **Log in with Firefox**: the setting **Login browser** (`ILIAS_LOGIN_BROWSER`) chooses
